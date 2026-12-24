@@ -3,15 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ergasterion-dev/kritolith/internal/config"
+	"github.com/ergasterion-dev/kritolith/internal/report"
 	"github.com/ergasterion-dev/kritolith/internal/sandbox"
 )
 
@@ -441,14 +444,15 @@ func TestCheckSandboxUnavailableContinues(t *testing.T) {
 
 // A report with no PoC can never use the sandbox, so check and ingest
 // leave it alone for such a report: no sweep, no runner (so no work dir
-// lock), nothing extra on stderr, and the same verdict as before. A
-// report with a PoC gets the sandbox exactly as before.
+// lock), nothing extra on stderr, and the same verdict as with no
+// sandbox section at all. A report with a PoC gets the sandbox. The ref
+// resolves, so the verdict is decided past the ref checks.
 func TestRunReportBuildsTheSandboxOnlyForAPoC(t *testing.T) {
 	poc := t.TempDir()
 	if err := os.WriteFile(filepath.Join(poc, "poc_test.go"), []byte("package vuln\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reportPath := writeReport(t, "no ref report")
+	reportPath := writeReport(t, "See parser.go.")
 	const plainMessage = "From: someone@example.org\r\n" +
 		"Subject: Over-read in the parser\r\n" +
 		"Message-ID: <no-poc@example.org>\r\n" +
@@ -458,12 +462,13 @@ func TestRunReportBuildsTheSandboxOnlyForAPoC(t *testing.T) {
 		args      []string
 		stdin     string
 		wantBuilt int // sweeps and runner constructions, each
+		want      report.Outcome
 	}{
-		{"check without a PoC", []string{"check", reportPath}, "", 0},
-		{"check --poc", []string{"check", "--poc", poc, reportPath}, "", 1},
-		{"check --poc with an empty directory", []string{"check", "--poc", t.TempDir(), reportPath}, "", 0},
-		{"ingest without an attachment", []string{"ingest", "--eml"}, plainMessage, 0},
-		{"ingest with an attachment", []string{"ingest", "--eml"}, testMessage, 1},
+		{"check without a PoC", []string{"check", reportPath}, "", 0, report.OutcomeNeedsInfo},
+		{"check --poc", []string{"check", "--poc", poc, reportPath}, "", 1, report.OutcomeInconclusive},
+		{"check --poc with an empty directory", []string{"check", "--poc", t.TempDir(), reportPath}, "", 0, report.OutcomeNeedsInfo},
+		{"ingest without an attachment", []string{"ingest", "--eml"}, plainMessage, 0, report.OutcomeNeedsInfo},
+		{"ingest with an attachment", []string{"ingest", "--eml"}, testMessage, 1, report.OutcomeInconclusive},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -475,22 +480,34 @@ func TestRunReportBuildsTheSandboxOnlyForAPoC(t *testing.T) {
 					builds++
 					return fake, nil
 				})
-			cfg := writeConfigFile(t, `{"sandbox":{"rootfs":"/srv/rootfs"}}`)
-			args := append([]string{tt.args[0], "--repo", "a/b", "--config", cfg, "--data-dir", filepath.Join(t.TempDir(), "data")}, tt.args[1:]...)
-			var out, errOut bytes.Buffer
-			code := runIO(context.Background(), args, strings.NewReader(tt.stdin), &out, &errOut)
-			if code != 0 {
-				t.Fatalf("code = %d, stderr: %s", code, errOut.String())
+			// verdict runs the case with or without --config and returns
+			// the verdict without the fields that differ on every run.
+			verdict := func(extra ...string) report.Verdict {
+				args := append([]string{tt.args[0], "--json", "--repo", "a/b", "--ref", fixtureSHA, "--data-dir", filepath.Join(t.TempDir(), "data")}, extra...)
+				var out, errOut bytes.Buffer
+				code := runIO(context.Background(), append(args, tt.args[1:]...), strings.NewReader(tt.stdin), &out, &errOut)
+				if code != 0 || errOut.Len() != 0 {
+					t.Fatalf("code = %d, stderr = %q; want 0 and nothing", code, errOut.String())
+				}
+				var v report.Verdict
+				if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+					t.Fatalf("stdout is not JSON: %v\n%s", err, out.String())
+				}
+				v.ReportID = ""
+				return v
 			}
+			cfg := writeConfigFile(t, `{"sandbox":{"rootfs":"/srv/rootfs"}}`)
+			with := verdict("--config", cfg)
 			if sweeps != tt.wantBuilt || builds != tt.wantBuilt || fake.closes != tt.wantBuilt {
 				t.Errorf("sweeps = %d, runners built = %d, closed = %d; want %d each", sweeps, builds, fake.closes, tt.wantBuilt)
 			}
-			// No ref was given, so the verdict is NEEDS_INFO either way.
-			if !strings.HasPrefix(out.String(), "Kritolith: NEEDS_INFO") {
-				t.Errorf("stdout = %q, want NEEDS_INFO", out.String())
+			if with.Outcome != tt.want {
+				t.Errorf("outcome = %s, want %s (notes %v)", with.Outcome, tt.want, with.Notes)
 			}
-			if errOut.Len() != 0 {
-				t.Errorf("stderr = %q, want nothing", errOut.String())
+			if tt.wantBuilt == 0 {
+				if without := verdict(); !reflect.DeepEqual(with, without) {
+					t.Errorf("verdict with a sandbox section =\n%+v\nwithout =\n%+v", with, without)
+				}
 			}
 		})
 	}

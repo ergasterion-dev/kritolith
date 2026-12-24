@@ -20,8 +20,6 @@ import (
 	"github.com/ergasterion-dev/kritolith/internal/store"
 )
 
-const netSHA = "e1fcd82abba34df74614020343be8eb1fe85f0d9"
-
 func writeReport(t *testing.T, body string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "report.md")
@@ -55,13 +53,15 @@ func TestParseInterspersed(t *testing.T) {
 
 func TestCheckEndToEnd(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
-	p := writeReport(t, "# Over-read in http2\n\nDetails.")
+	p := writeReport(t, "# Over-read in the parser\n\nSee parser.go.")
 	var out, errOut bytes.Buffer
-	code := run(context.Background(), []string{"check", "--repo", "golang/net", "--ref", netSHA, "--data-dir", dataDir, p}, &out, &errOut)
+	code := run(context.Background(), []string{"check", "--repo", "golang/net", "--ref", fixtureSHA, "--data-dir", dataDir, p}, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("code = %d, stderr: %s", code, errOut.String())
 	}
-	if !strings.HasPrefix(out.String(), "Kritolith: NEEDS_INFO at e1fcd82abba3\n") { // no --poc: no runnable PoC
+	// The ref resolves and the claim is checked; with no --poc there is
+	// no runnable PoC.
+	if !strings.HasPrefix(out.String(), "Kritolith: NEEDS_INFO at "+fixtureSHA[:12]+"\n") || !strings.Contains(out.String(), "file parser.go — file exists") {
 		t.Fatalf("stdout = %q", out.String())
 	}
 }
@@ -199,7 +199,7 @@ func TestCheckWithLLMConfigured(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
 	p := writeReport(t, "See internal/hpack/decode.go:412 for the bug.")
 	var out, errOut bytes.Buffer
-	code := run(context.Background(), []string{"check", "--json", "--repo", "a/b", "--ref", netSHA, "--data-dir", dataDir, "--config", cfgPath, p}, &out, &errOut)
+	code := run(context.Background(), []string{"check", "--json", "--repo", "a/b", "--ref", fixtureSHA, "--data-dir", dataDir, "--config", cfgPath, p}, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("code = %d, stderr: %s", code, errOut.String())
 	}
@@ -259,7 +259,7 @@ func TestCheckBlocksCloudWithoutAllowCloud(t *testing.T) {
 		dataDir := filepath.Join(t.TempDir(), "data")
 		p := writeReport(t, "See a.go for the bug.")
 		var out, errOut bytes.Buffer
-		code := run(context.Background(), []string{"check", "--json", "--repo", "a/b", "--ref", netSHA, "--data-dir", dataDir, "--config", cfgPath, p}, &out, &errOut)
+		code := run(context.Background(), []string{"check", "--json", "--repo", "a/b", "--ref", fixtureSHA, "--data-dir", dataDir, "--config", cfgPath, p}, &out, &errOut)
 		if code != 0 {
 			t.Fatalf("code = %d, stderr: %s", code, errOut.String())
 		}
@@ -283,7 +283,7 @@ func TestCheckBlocksCloudWithoutAllowCloud(t *testing.T) {
 		dataDir := filepath.Join(t.TempDir(), "data")
 		p := writeReport(t, "See a.go for the bug.")
 		var out, errOut bytes.Buffer
-		code := run(context.Background(), []string{"check", "--json", "--repo", "a/b", "--ref", netSHA, "--data-dir", dataDir, "--config", cfgPath, p}, &out, &errOut)
+		code := run(context.Background(), []string{"check", "--json", "--repo", "a/b", "--ref", fixtureSHA, "--data-dir", dataDir, "--config", cfgPath, p}, &out, &errOut)
 		if code != 0 {
 			t.Fatalf("code = %d, stderr: %s", code, errOut.String())
 		}

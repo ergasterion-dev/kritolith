@@ -21,6 +21,7 @@ func TestEvalOnRepoCorpus(t *testing.T) {
 	if os.Getenv("KRITOLITH_CORPUS_TEST") != "1" {
 		t.Skip("set KRITOLITH_CORPUS_TEST=1 (or use `make test`) to run the full corpus; it clones about twenty repositories")
 	}
+	useRealGitHub(t)
 	var out, errOut bytes.Buffer
 	code := run(context.Background(), []string{"eval", "--corpus", "../../testdata/corpus", "--data-dir", filepath.Join(t.TempDir(), "data")}, &out, &errOut)
 	if code != 0 {
