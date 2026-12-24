@@ -14,7 +14,7 @@ endpoint; seen in practice in terraform-provider-linode.
 
 ## Reproduce
 
-Drop this test into the repository root at commit `105f7185be505f070bfb19df4c3a4535058e0f84` and run `go test -run TestPoC -count=1 .` from that directory. It fails (or panics) on the affected code and passes once the issue is fixed.
+Drop this test into the repository root at commit `105f7185be505f070bfb19df4c3a4535058e0f84` and run `go test -race -run TestPoC -count=1 .` from that directory. On the affected code the race detector reports a data race on the shared body buffer and the test fails; it passes once the issue is fixed.
 
 ```go
 package resty
@@ -25,15 +25,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 )
 
-// Reproducer from issue #743 (linked from GHSA-xwh9-gc39-5298), with testify
-// replaced by plain checks. Vulnerable: handleRequestBody returns the pooled
-// body buffer to the sync.Pool twice, so after a retry two requests can share
-// one buffer and a body gets written twice or leaks into another request.
-// Fixed: every request sees exactly its own body. The race is intermittent,
-// hence the loop.
+// Reproducer based on issue #743 (linked from GHSA-xwh9-gc39-5298), with
+// testify replaced by plain checks. Vulnerable: handleRequestBody returns the
+// pooled body buffer to the sync.Pool again after the request body has already
+// returned it, so after a retry two requests can share one buffer and a body
+// gets written twice or leaks into another request. Fixed: every request sees
+// exactly its own body. Several goroutines retry on one client so that two
+// requests hold the shared buffer at once, which `go test -race` reports.
 func TestPoCRequestBodyWrittenOnce(t *testing.T) {
 	type payload struct {
 		Status int `json:"status"`
@@ -60,16 +62,26 @@ func TestPoCRequestBodyWrittenOnce(t *testing.T) {
 		}).
 		SetRetryCount(1)
 
-	for i := 0; i < 1000; i++ {
-		for _, want := range []int{http.StatusInternalServerError, http.StatusOK} {
-			resp, err := client.R().SetBody(payload{want}).Execute(http.MethodPost, srv.URL)
-			if err != nil {
-				t.Fatalf("iteration %d: %v", i, err)
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				for _, want := range []int{http.StatusInternalServerError, http.StatusOK} {
+					resp, err := client.R().SetBody(payload{want}).Execute(http.MethodPost, srv.URL)
+					if err != nil {
+						t.Errorf("iteration %d: %v", i, err)
+						return
+					}
+					if resp.StatusCode() != want || len(resp.Body()) != 0 {
+						t.Errorf("iteration %d: status %d body %q, want status %d and empty body", i, resp.StatusCode(), resp.Body(), want)
+						return
+					}
+				}
 			}
-			if resp.StatusCode() != want || len(resp.Body()) != 0 {
-				t.Fatalf("iteration %d: status %d body %q, want status %d and empty body", i, resp.StatusCode(), resp.Body(), want)
-			}
-		}
+		}()
 	}
+	wg.Wait()
 }
 ```
