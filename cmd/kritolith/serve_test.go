@@ -309,7 +309,7 @@ func TestServeStartupErrors(t *testing.T) {
 		{"short secret", []string{"serve", "--data-dir", dataDir, "--config", writeConfigFile(t, `{"projects":[{"repo":"a/b"}],`+gh("KRITOLITH_TEST_SHORT", "KRITOLITH_TEST_GH_TOKEN")+`}`)}, 1, "at least 16 characters"},
 		{"no token", []string{"serve", "--data-dir", dataDir, "--config", writeConfigFile(t, `{"projects":[{"repo":"a/b"}],`+gh("KRITOLITH_TEST_WEBHOOK_SECRET", "KRITOLITH_TEST_EMPTY")+`}`)}, 1, "must hold a GitHub token"},
 		{"notify without smtp", []string{"serve", "--notify", "--data-dir", dataDir, "--config", writeConfigFile(t, `{"projects":[{"repo":"a/b","notify":["s@example.org"]}],`+ok+`}`)}, 1, "smtp section"},
-		{"address in use or invalid", []string{"serve", "--listen", "256.0.0.1:1", "--data-dir", dataDir, "--config", writeConfigFile(t, `{"projects":[{"repo":"a/b"}],`+ok+`}`)}, 1, "serve:"},
+		{"address in use or invalid", []string{"serve", "--listen", "127.0.0.1:99999", "--data-dir", dataDir, "--config", writeConfigFile(t, `{"projects":[{"repo":"a/b"}],`+ok+`}`)}, 1, "serve:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -334,7 +334,7 @@ func TestServeLeavesTheSandboxAlone(t *testing.T) {
 		})
 	t.Setenv("KRITOLITH_TEST_WEBHOOK_SECRET", testSecret)
 	t.Setenv("KRITOLITH_TEST_GH_TOKEN", "tok")
-	const note = "kritolith: serve does not run PoCs yet; the sandbox is not started and is left for check and ingest\n"
+	const note = "kritolith: serve does not run PoCs yet; the sandbox is not started and is left for check, ingest and eval\n"
 	tests := []struct {
 		name     string
 		sandbox  string

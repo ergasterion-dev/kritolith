@@ -36,7 +36,7 @@ clean:
 # --- Sandbox integration tests (docs/sandbox.md) -------------------------
 # Pinned versions: the Go image doubles as the sandbox rootfs; the gVisor
 # release is the one the runsc flags were checked against.
-SANDBOX_GO_IMAGE      ?= golang:1.26.0-bookworm
+SANDBOX_GO_IMAGE      ?= golang:1.27.4-bookworm
 GVISOR_RELEASE        ?= 20261102.0
 SANDBOX_ROOTFS_VOLUME ?= kritolith-sandbox-rootfs
 SANDBOX_CGROUPS       ?=

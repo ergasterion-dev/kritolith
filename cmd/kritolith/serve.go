@@ -83,7 +83,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	defer pr.close()
 	if cfg.Sandbox.Enabled() {
-		fmt.Fprintln(stderr, "kritolith: serve does not run PoCs yet; the sandbox is not started and is left for check and ingest")
+		fmt.Fprintln(stderr, "kritolith: serve does not run PoCs yet; the sandbox is not started and is left for check, ingest and eval")
 	}
 	if *doNotify {
 		for _, p := range cfg.Projects {
