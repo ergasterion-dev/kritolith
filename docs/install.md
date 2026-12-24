@@ -1,6 +1,6 @@
 # Installing Kritolith
 
-Kritolith is one static binary. It needs `git` at run time and nothing else for the checks that work today (intake, claim extraction, grounding, duplicate detection, signed verdicts). Reproducing a PoC needs the sandbox: Linux, root, `runsc` (gVisor), iproute2 and a Go rootfs, as set up in [sandbox.md](sandbox.md). Without it, reports that carry a PoC end `INCONCLUSIVE` and everything else works as above.
+Kritolith is one static binary. It needs `git` at run time and nothing else for the checks that work today (intake, claim extraction, grounding, duplicate detection, signed verdicts). Reproducing a PoC needs the sandbox: Linux, root, `runsc` (gVisor), iproute2 and a Go rootfs, as set up in [sandbox.md](sandbox.md). Without it, reports that carry a PoC end `INCONCLUSIVE` and everything else works as above. PoCs are run by `check`, `ingest` and `eval`; `serve` does not run them.
 
 ## Requirements
 
@@ -39,7 +39,7 @@ Expected: `GROUNDING_FAILED`, with `parseContinuationFrame` named as the closest
 
 ## The data directory
 
-Everything Kritolith keeps lives in one directory: the SQLite database, git mirrors, the signing key and the OSV index.
+Everything Kritolith keeps lives in one directory: the SQLite database, git mirrors, the signing key, the OSV index and sandbox logs. The one exception is the [sandbox](sandbox.md)'s work directory, by default `<data dir>-sandbox` next to it.
 
 | Chosen by | Value |
 |---|---|
@@ -51,7 +51,7 @@ Kritolith creates it with mode `0700` and refuses to use an existing one that ot
 
 ## Configuration
 
-A config file is optional for `check`. It is required for `serve`, for `--notify` and for any LLM use. Start from [`kritolith.example.json`](../kritolith.example.json). The file is parsed strictly: an unknown key is an error, so a typo does not silently disable something. Secrets are never written in the file; it names the environment variable that holds each one (`webhook_secret_env`, `token_env`, `password_env`, `api_key_env`).
+A config file is optional for `check`. It is required for `serve`, for `--notify`, for the sandbox and for any LLM use. Start from [`kritolith.example.json`](../kritolith.example.json). The file is parsed strictly: an unknown key is an error, so a typo does not silently disable something. Secrets are never written in the file; it names the environment variable that holds each one (`webhook_secret_env`, `token_env`, `password_env`, `api_key_env`).
 
 ## Optional pieces
 
@@ -69,4 +69,4 @@ Replace the binary. The database migrates itself forward on start. A newer datab
 
 ## Uninstalling
 
-Delete the binary and the data directory. Nothing is written anywhere else, and nothing is ever written back to GitHub.
+Delete the binary and the data directory, and, if you used the sandbox, its work directory and the rootfs you made. A `--bundle` file stays wherever you wrote it, and nothing is ever written back to GitHub.

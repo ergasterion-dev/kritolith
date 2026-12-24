@@ -233,7 +233,7 @@ Runtime: gVisor (`runsc`), chosen because it runs on any Linux host or Kubernete
 
 Phases:
 1. **Fetch.** Copy source at the ref into a scratch dir. `go mod download` with egress only to the configured Go module proxy.
-2. **Build.** No network. `GOFLAGS=-mod=mod`, `GOPROXY=off`, module cache read-only. `-race` when the PoC is a test.
+2. **Build.** No network. `GOFLAGS=-mod=mod`, `GOPROXY=off`, module cache read-only. `-race` when the PoC is a test. When the rootfs Go is 1.23 or newer, builds pass `-ldflags=-checklinkname=0`.
 3. **Run.** No network. Read-only source, writable tmp only. Wall-clock timeout, memory cap, CPU cap, PID limit, output size cap.
 
 Accepted PoC shapes: a `_test.go` dropped into the claimed package (`go test -run <TestName> -race`), a `main` package program, or an input file for an existing fuzz target. Anything else → `NEEDS_INFO`.

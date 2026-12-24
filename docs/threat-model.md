@@ -2,7 +2,7 @@
 
 Kritolith reads security reports written by strangers. Some of those reports are written to waste a maintainer's time, and some will be written to attack the tool that triages them. This document says what Kritolith trusts, what it does with untrusted input at each stage, and where it is known to be weak.
 
-It describes the code on `main`. The sandbox, signing and the webhook server are not built; their section at the end lists the rules they must meet before they ship.
+It describes the code on `main`. The project is pre-alpha.
 
 Found a hole in any of this? Please report it privately: see [SECURITY.md](../SECURITY.md).
 
@@ -11,7 +11,7 @@ Found a hole in any of this? Please report it privately: see [SECURITY.md](../SE
 1. **Reject a real report.** A `GROUNDING_FAILED` or `LIKELY_DUPLICATE` on a genuine vulnerability hides it from the maintainer. When the evidence is unclear the answer is `INCONCLUSIVE` or `NEEDS_INFO`.
 2. **Vouch for a fabricated report.** A claim marked verified must be true of the project's own code at the commit named.
 3. **Leak an embargoed report.** Report text describes an unfixed vulnerability. It must not leave the machine unless the operator has opted in for that project.
-4. **Be a way into the maintainer's machine.** Reading a report must not run code, write outside the data directory, or hand the terminal to the reporter.
+4. **Be a way into the maintainer's machine.** Reporter code must not run anywhere but in the sandbox, and a report must not write outside Kritolith's own directories or hand the terminal to the reporter.
 
 ## Who controls what
 
@@ -32,7 +32,7 @@ Found a hole in any of this? Please report it privately: see [SECURITY.md](../SE
 
 - The report file must be a regular file of at most 1 MiB. It is opened non-blocking, so a FIFO or device cannot hang the run. Invalid UTF-8 is replaced.
 - A PoC directory may hold at most 64 files and 8 MiB in total. Symlinks, devices, FIFOs and sockets anywhere in the tree are an error, not skipped. Files are opened through an `os.Root` on the directory, so a path swapped for a symlink mid-walk cannot lead outside it.
-- **PoC files are stored and never executed.** Nothing in the current code builds or runs reporter-supplied code.
+- **PoC files are never run on the host.** They run only inside the [sandbox](#sandbox-what-it-does-and-does-not-guarantee), when one is configured.
 - `--repo` must match `owner/name` with a restricted character set. The ref must pass `report.ValidateRef`, which is stricter than git: no leading `-`, no `..`, `@`, `~`, `^`, `:` or whitespace, no path component starting with `.` or ending in `.lock`.
 
 ### Intake from GitHub (`kritolith check --ghsa`)
@@ -48,7 +48,7 @@ Found a hole in any of this? Please report it privately: see [SECURITY.md](../SE
 
 - One message, at most 16 MiB raw, parsed with `net/mail` and `mime/multipart`. At most 200 MIME parts, nested at most 8 deep.
 - The report text is the plain-text parts, at most 1 MiB; a message over that is refused, not truncated. HTML is used only when there is no plain text, with tags, comments, `script` and `style` removed. That is a reader for text, not a sanitizer: the result is never rendered as HTML.
-- Attachments are kept as PoC files, at most 64 files and 8 MiB decoded, and are never executed. An attachment's name is reduced to its last path element with leading dots removed, so `../../.ssh/authorized_keys` is stored as `authorized_keys`; clashing names get a numeric prefix.
+- Go files and fuzz seeds among the attachments are kept as PoC files, at most 64 files and 8 MiB decoded, and are run only inside the sandbox. An attachment's name is reduced to its last path element with leading dots removed, so `../../.ssh/authorized_keys` is stored as `authorized_keys`; clashing names get a numeric prefix.
 - The message cannot choose the repository. `--repo` comes from the operator, or from a config that names exactly one project.
 - The subject and Message-ID pass through `Printable` and are cut to a fixed length. The sender's address is not stored.
 - Mail headers are not authenticated. Kritolith does not check SPF, DKIM or who sent a message, and nothing it does depends on the sender.
@@ -116,6 +116,7 @@ Found a hole in any of this? Please report it privately: see [SECURITY.md](../SE
 - The data directory must be owned by the current user and closed to group and others; Kritolith refuses to start otherwise. The SQLite file is created `0600` and is never opened through a symlink.
 - All SQL uses bound parameters.
 - Logs above debug level carry report IDs and repository names, not report text. There is no telemetry.
+- Sandbox phase logs hold output the PoC controls. They are kept `0600` under `sandbox-logs/` in the data directory, forever unless `sandbox.log_retention_days` is set, and are not put in bundles or email.
 
 ### LLM providers
 
@@ -138,6 +139,8 @@ Found a hole in any of this? Please report it privately: see [SECURITY.md](../SE
 | Symlink in a PoC directory pointing at `~/.ssh` | Rejected; files are opened beneath an `os.Root` |
 | Fabricated report filed first so the real one is marked a duplicate | Rejected and unresolved reports cannot anchor a duplicate match |
 | "Local" model endpoint that redirects or proxies to the internet | Redirects refused; no proxy for local hosts; locality computed from the host |
+| Hostile PoC tries to escape, reach the network or exhaust the host | gVisor, no network in build and run, unprivileged user with no capabilities, time, memory, CPU, process and output limits |
+| PoC fails to build, times out or breaks the sandbox | `INCONCLUSIVE`, never a rejection |
 | Another local user reads the report database | Data directory `0700`, database `0600`, ownership checked |
 
 ## Known gaps
@@ -152,17 +155,32 @@ These are real and not yet fixed.
 - **Git reads the user's own `~/.gitconfig`.** Only the system config is disabled. A credential helper or URL rewrite configured there applies to Kritolith's clones.
 - **Model prompts contain the whole report.** With `allow_cloud: true` the report text goes to that provider. This is the documented meaning of the setting, and it is why it is off by default.
 - **`kritolith osv sync` indexes one Go package per advisory.** An advisory that affects several modules is found only under the first.
+- **A hostile PoC can forge `REPRODUCED`.** See the sandbox section below.
+- **The sandbox tests are manual.** They need a real `runsc` and are not part of `make ci`. The recorded runs are on Ubuntu 24.04 arm64.
+- **Sandbox builds switch off the linker's linkname check** when the rootfs Go is 1.23 or newer, so that old refs still link. No verdict note records it.
+- **`check --ghsa` and `serve` never run a PoC.** An advisory carries no attachments, and code blocks in a report are not run.
 - **Fuzzing is not continuous.** The fuzz targets below run as ordinary tests on their seed inputs in CI. Longer runs are manual.
 
 ## Sandbox: what it does and does not guarantee
 
-PoC code is built and run under gVisor with no network in the build and run phases, a read-only source tree, and limits on time, memory, CPU, process count and output size. The signing key, GitHub App key, Docker socket and host environment never enter it. The details and the first-run results are in [sandbox.md](sandbox.md).
+The sandbox is off until `sandbox.rootfs` is set, and needs Linux, root and `runsc` (gVisor). `check`, `ingest` and `eval` use it for a report with a PoC that passed grounding. Each run has three phases in fresh containers: fetch, build and run, repeated at the default branch's HEAD after a reproduction. The setup and the full list of limits are in [sandbox.md](sandbox.md).
 
-- **A hostile PoC controls its own output.** It can print a fake panic trace or race report that names the claimed function. The sandbox cannot tell that from a real one. The effect is limited to a false `REPRODUCED`: a sandbox failure is always `INCONCLUSIVE`, so it can never cause a rejection. Verdict text tells the maintainer to read the PoC before trusting a reproduction.
-- **`Outcome` is authoritative.** A fall-through `INCONCLUSIVE` can still carry `Repro.Reproduced: true`; read the outcome, not that field.
-- **Fetch has a network, through a bridge.** Only `go mod download` runs with a network, over a private link to an in-process forwarder that relays to the configured Go proxy and to `https://sum.golang.org` and nothing else. The PoC is not in the container then. The forwarder's own parsing of container requests is attack surface.
-- **gVisor is not a microVM.** It still uses a small set of host syscalls; a gVisor bug is a host bug. The sandbox needs root to create namespaces.
-- **Key isolation.** The signing key is never mounted or passed into a container; the data directory is refused as a bind source.
+What it does:
+
+- PoC code is built and run under gVisor, as an unprivileged user with no capabilities and a fixed environment. The host environment is not passed in.
+- Build and run have no network. The root filesystem is read-only, and in the run phase so is the source tree. Time, memory, CPU, process count and output size are limited (with `ignore_cgroups` set, the cgroup limits are not enforced).
+- The data directory, which holds the signing key and the database, is refused as a mount source. So are `/etc`, `/run`, `/var/run`, `/proc`, `/sys`, `/dev`, `/boot`, `/var/lib/docker`, any directory containing one of them, and a Docker socket.
+- Only `go mod download` has a network, over a private link to a forwarder inside Kritolith that relays to the configured Go proxy and `https://sum.golang.org`. The PoC is not in the container then. A `go.mod` with a `toolchain` line, or a `replace` to a path outside the module, is refused first.
+- Any sandbox failure is `INCONCLUSIVE`. The sandbox never produces `GROUNDING_FAILED`.
+
+What it does not do:
+
+- **A hostile PoC controls its own output.** It can print a fake panic or race report naming the claimed function, write a fake coverage profile, or behave differently at the claimed commit than at HEAD. The result can be a false `REPRODUCED` or `REPRODUCED_FIXED_AT_HEAD`, never a rejection. Read the PoC before trusting a reproduction.
+- **`Outcome` is authoritative.** An `INCONCLUSIVE` verdict can still carry `Repro.Reproduced: true`; read the outcome, not that field.
+- **gVisor is not a microVM.** It still uses a small set of host syscalls, so a gVisor bug is a host bug. Kritolith and `runsc` run as root.
+- **The forwarder is attack surface.** It parses requests made from inside the fetch container. A hostile `go.mod` can also make the fetch download arbitrary modules from the proxy.
+- **Some failures cannot be told apart.** A memory-limit kill is not reported as such, and a `runsc` start failure looks like a contained `exit 128`. Both end `INCONCLUSIVE`.
+- **`/root` and `/home` are not on the deny list**, since a rootfs or work directory may live there. Kritolith mounts only the rootfs and its own per-run scratch directories.
 
 ## Fuzz targets
 

@@ -6,7 +6,7 @@
 
 Kritolith checks incoming security reports before a maintainer reads them.<br>
 Today it tests every claim against the real code, flags duplicates, and signs the verdict, with the evidence for each.<br>
-Reproducing the PoC in a locked-down sandbox is next on the roadmap.
+On Linux with gVisor it also tries to reproduce a supplied PoC in a locked-down sandbox.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange.svg)](#roadmap)
@@ -19,7 +19,7 @@ Reproducing the PoC in a locked-down sandbox is next on the roadmap.
 </div>
 
 > [!WARNING]
-> **Kritolith is pre-alpha.** `kritolith check` works today for Go projects: it extracts the claims in a report, checks them against the repository at the claimed commit, and looks for duplicates. When a sandbox is configured (Linux, root, gVisor), it also builds and runs a supplied PoC in gVisor and reports whether it reproduced; the sandbox has run on a real runsc, but the hostile-input suite has not yet passed in full there. Read the [threat model](docs/threat-model.md), including its list of known gaps, before pointing it at a real embargoed report.
+> **Kritolith is pre-alpha.** `kritolith check` works today for Go projects: it extracts the claims in a report, checks them against the repository at the claimed commit, and looks for duplicates. When a sandbox is configured (Linux, root, gVisor), `check`, `ingest` and `eval` also build and run a supplied PoC in gVisor and report whether it reproduced; its tests, including the hostile-input suite, have passed on a real runsc (Ubuntu 24.04 arm64). Read the [threat model](docs/threat-model.md), including its list of known gaps, before pointing it at a real embargoed report.
 
 ## Try it
 
@@ -41,11 +41,13 @@ Kritolith: GROUNDING_FAILED at e1fcd82abba3
 • function (*Framer).ReadContinuationUnsafe — not declared in the repository; closest match: parseContinuationFrame (http2/frame.go:1257)
 • version v0.38.0 — found in report text; not yet checked against code
 • a claimed file, function or package does not exist at the resolved commit
+• PoC not run: grounding failed on a hard claim
+Report: <report id> (golang/net)
 ```
 
 The first run clones the repository into a local mirror; later runs on the same repository take about half a second. Add `--json` for machine-readable output.
 
-A real advisory gets a different answer. Run it on `testdata/corpus/real/go-2024-3250/report.md` (`--repo golang-jwt/jwt --ref 9358574a7a1a2c8d644f22b6e8de627ba85c58d0`) and the claimed function is found at `parser.go:52`; the verdict is `INCONCLUSIVE` because reproducing the PoC is the part that is not built yet.
+A real advisory gets a different answer. Run it on `testdata/corpus/real/go-2024-3250/report.md` (`--repo golang-jwt/jwt --ref 9358574a7a1a2c8d644f22b6e8de627ba85c58d0`) and the claimed function is found at `parser.go:52`; the verdict is `NEEDS_INFO` because no PoC was attached (`--poc`). Running one needs the [sandbox](docs/sandbox.md).
 
 ---
 
@@ -144,7 +146,7 @@ kritolith check --repo owner/name --ghsa GHSA-xxxx-xxxx-xxxx --ref v1.4.2
 kritolith ingest --eml --repo owner/name < message.eml
 ```
 
-Works with anything that can hand over a raw message: fetchmail, procmail, a Postfix pipe, or "Show original" saved from a mail client. The report text is the plain-text body (or the HTML body with its markup removed), the subject becomes the title, and attachments are stored as PoC files without being run. The sender's address is not stored. With `--config` naming exactly one project, `--repo` can be left out.
+Works with anything that can hand over a raw message: fetchmail, procmail, a Postfix pipe, or "Show original" saved from a mail client. The report text is the plain-text body (or the HTML body with its markup removed), the subject becomes the title, and Go files and fuzz seeds among the attachments are kept as PoC files. They are run only if the config sets up the [sandbox](docs/sandbox.md), and only inside it. The sender's address is not stored. With `--config` naming exactly one project, `--repo` can be left out.
 
 ### Run as a service
 
@@ -204,7 +206,7 @@ Mail is sent only when `--notify` is given. Kritolith requires TLS (STARTTLS, or
 
 An LLM is optional and off by default. To use one for claim extraction and embeddings, copy [`kritolith.example.json`](kritolith.example.json) and pass it with `--config`.
 
-**Requirements today** (full details in [docs/install.md](docs/install.md)): `git` and the Go toolchain. The sandbox, when it lands, will need Linux with [gVisor](https://gvisor.dev) (`runsc`).
+**Requirements today** (full details in [docs/install.md](docs/install.md)): `git`, and Go to install. The sandbox also needs Linux, root, [gVisor](https://gvisor.dev) (`runsc`), iproute2 and a Go rootfs ([docs/sandbox.md](docs/sandbox.md)).
 
 ## Scope
 
@@ -224,7 +226,7 @@ Version 1 deliberately stays narrow.
 - [x] Claim extraction + pluggable local-first LLM layer
 - [x] Grounding against git and the Go AST
 - [x] Deduplication with embeddings and a local OSV mirror
-- [ ] gVisor sandbox with hostile-PoC hardening
+- [x] gVisor sandbox with hostile-PoC hardening
 - [x] Intake from email (`ingest --eml`) and from a GitHub security advisory (`check --ghsa`)
 - [x] Signed verdicts and evidence bundles (`keygen`, `--bundle`, `verify-bundle`)
 - [x] Email delivery of verdicts (`--notify`)

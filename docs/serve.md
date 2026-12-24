@@ -1,6 +1,6 @@
 # Running `kritolith serve`
 
-`serve` receives GitHub's `repository_advisory` webhook. When someone files a private vulnerability report on one of your projects, it fetches the report with your token, checks it, stores the verdict and, with `--notify`, emails it to the project's `notify` addresses.
+`serve` receives GitHub's `repository_advisory` webhook. When someone files a private vulnerability report on one of your projects, it fetches the report with your token, checks it, stores the verdict and, with `--notify`, emails it to the project's `notify` addresses. It does not run PoCs: an advisory carries no attachments, so `serve` never starts the [sandbox](sandbox.md).
 
 It needs a host that GitHub can reach over HTTPS. Plan for: a Linux machine, a TLS-terminating reverse proxy, a root-only file holding two secrets, and a systemd unit.
 
@@ -148,7 +148,7 @@ File a private report on a test repository, then watch for these log lines:
 
 ```text
 webhook: queued repo=owner/name id=GHSA-xxxx-xxxx-xxxx
-verdict report_id=... outcome=INCONCLUSIVE ...
+verdict report_id=... outcome=NEEDS_INFO ...
 intake: done ...
 ```
 
