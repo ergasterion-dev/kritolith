@@ -4,7 +4,7 @@ Kritolith runs a reporter's proof of concept inside gVisor (`runsc`). For each r
 
 This page covers what the operator has to set up, the config keys, what the sandbox does and does not isolate, and how to run the integration tests.
 
-> Status: pre-alpha. All `TestProbe*` and `TestSandbox*` integration tests, including the hostile-fixture suite, passed on a real runsc (20261102.0, Ubuntu 24.04 arm64, rootfs go1.27.4) on 2026-11-27 at commit `3433302`; only a comment has changed under `internal/sandbox` since. On that host the last complete corpus eval (commit `5cf1484`, 900 s fetch and build timeouts) reproduced 17 of 20 real PoC reports. A heavily loaded host can reproduce fewer, because slow builds hit the time limit and end `INCONCLUSIVE`. The whole-branch security review is done and its findings are fixed. Read [What is and is not isolated](#what-is-and-is-not-isolated) before running Kritolith on real embargoed reports.
+> Status: pre-alpha. All `TestProbe*` and `TestSandbox*` integration tests, including the hostile-fixture suite, pass on a real runsc (20261102.0, Ubuntu 24.04): on arm64 on 2026-11-27 (commit `3433302`, rootfs go1.27.4) and on x86_64 on 2026-12-24 (commit `4c61da0`, rootfs go1.27.4). On x86_64 the corpus eval at commit `94c82af` (rootfs go1.27.5, 900 s fetch and build timeouts) reproduced 20 of 20 real PoC reports. A heavily loaded host can reproduce fewer, because slow builds hit the time limit and end `INCONCLUSIVE`. The whole-branch security review is done and its findings are fixed. Read [What is and is not isolated](#what-is-and-is-not-isolated) before running Kritolith on real embargoed reports.
 
 ## Requirements
 
@@ -220,4 +220,4 @@ Earlier tasks took these from the gVisor documentation and could not check them 
 - [x] `TestProbeSweepRemovesFetchBridges`: a bridge left by a crashed run is removed (namespaces, links and marker) by the startup sweep. Passed on the same host.
 - [x] `TestProbeCgroupMemoryLimit` (`KRITOLITH_SANDBOX_CGROUPS=1`): the memory limit kills an allocator. The test logs its exit status, which shows whether an OOM kill can be recognised. Passed on runsc 20261102.0, Ubuntu 24.04 arm64, 2026-11-25; re-run 2026-11-26.
 - [x] `TestSandboxHostileFixtures`, `TestSandboxHostilePoCNames`, and the benign and reproduction tests: all pass. Passed on runsc 20261102.0, Ubuntu 24.04 arm64, rootfs go1.27.4, 2026-11-27.
-- [x] Note which signal fires for `go-2023-2328` when `kritolith eval` runs on the configured host. On 2026-11-27 it failed by assertion only, with no race report, and HEAD could not be compared, so it ended `INCONCLUSIVE`.
+- [x] Note which signal fires for `go-2023-2328` when `kritolith eval` runs on the configured host. Its PoC now makes concurrent requests; on 2026-12-24 the race signal fired (`releaseBuffer`, `util.go:298`) and it ended `REPRODUCED`.
