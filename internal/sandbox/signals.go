@@ -36,11 +36,15 @@ const (
 	// which tests were requested: the Runner sets it when a run that
 	// Analyze calls "passed" skipped a requested test (t.Skip exits 0).
 	ReasonSkipped = "skipped"
+	// ReasonUnfinished is also the Runner's: every requested test printed
+	// "--- PASS:", but the final "PASS" of the testing package is missing.
+	ReasonUnfinished = "unfinished"
 )
 
 var validReasons = map[string]bool{
 	"": true, ReasonBuild: true, ReasonTimeout: true, ReasonOOM: true, ReasonNoClaimedCode: true,
 	ReasonExitNoSignal: true, ReasonTruncated: true, ReasonNoTestsRan: true, ReasonPassed: true, ReasonSkipped: true,
+	ReasonUnfinished: true,
 }
 
 // Work caps: Analyze reads hostile output and must stay cheap.
@@ -86,6 +90,10 @@ type Targets struct {
 	// A coverage block counts for signal 3 only inside one of these, or
 	// anywhere in a file listed in Files.
 	FuncRanges map[string][]FuncRange
+	// Tests are the requested test functions, or the fuzz target. When
+	// set, signal 3 needs a "--- FAIL:" line of one of them or of its
+	// subtests and seeds.
+	Tests []string
 }
 
 // RunOutput is what the run phase captured.
@@ -294,7 +302,7 @@ func Analyze(out RunOutput, t Targets) Signal {
 		return none(ReasonTimeout, "the run hit the time limit")
 	}
 	if failed && !crashSeen && !raceSeen && m.ok {
-		if test := failedTest(lines); test != "" {
+		if test := failedTest(lines, t.Tests, truncated); test != "" {
 			if hit := m.coverageHit(out.Coverage); hit != "" {
 				return Signal{Kind: KindFailingTest, Weak: true, Detail: clip(test) + " failed, and coverage shows claimed code executed: " + hit}
 			}
@@ -692,13 +700,27 @@ func (m *matcher) walk(frames []frame) (frame, bool) {
 	return frame{}, false
 }
 
-func failedTest(lines []string) string {
-	for _, l := range lines {
+// failedTest returns the name on the first "--- FAIL:" line that belongs
+// to a requested test (any line when none are named), or "". On truncated
+// output the last line may be cut inside the name, so there a prefix of a
+// requested name counts too.
+func failedTest(lines, requested []string, truncated bool) string {
+	for i, l := range lines {
 		if len(l) > maxLineBytes {
 			continue
 		}
-		if mm := failedTestRe.FindStringSubmatch(l); mm != nil {
+		mm := failedTestRe.FindStringSubmatch(l)
+		if mm == nil {
+			continue
+		}
+		if len(requested) == 0 {
 			return mm[1]
+		}
+		cut := truncated && i == len(lines)-1
+		for _, n := range requested {
+			if mm[1] == n || strings.HasPrefix(mm[1], n+"/") || (cut && strings.HasPrefix(n, mm[1])) {
+				return mm[1]
+			}
 		}
 	}
 	return ""

@@ -80,26 +80,43 @@ func checkProxy(p string) error {
 // resultLineRe matches a test result line of `-test.v` output.
 var resultLineRe = regexp.MustCompile(`^--- (PASS|SKIP|FAIL): (\S+) \(`)
 
-// passedAllRequested decides whether a test or fuzz run that exited 0
-// really passed: every requested test (or the fuzz target) has its own
-// top-level "--- PASS: <name>" line, and nothing requested, nor any of
-// its subtests or seeds, was skipped. It returns "" when it passed,
-// ReasonSkipped when something was skipped, ReasonNoTestsRan otherwise.
-// A t.Skip ends with exit 0 and "PASS", which says nothing about the
-// code. Program PoCs always pass here.
-func passedAllRequested(p PoC, out []byte) string {
-	var names []string
+// requestedTests names what a test or fuzz PoC asks to run: its test
+// functions, or the fuzz target. A program PoC names nothing.
+func (p PoC) requestedTests() []string {
 	switch p.Shape {
 	case ShapeTest:
-		names = p.TestNames
+		return p.TestNames
 	case ShapeFuzz:
-		names = []string{p.FuzzName}
-	default:
+		return []string{p.FuzzName}
+	}
+	return nil
+}
+
+// passedAllRequested decides whether a test or fuzz run that exited 0
+// really passed: every requested test (or the fuzz target) has its own
+// top-level "--- PASS: <name>" line, the testing package's final "PASS"
+// line comes after all of them, and nothing requested, nor any of its
+// subtests or seeds, was skipped. It returns "" when it passed,
+// ReasonSkipped when something was skipped, ReasonNoTestsRan when a test
+// has no PASS line, ReasonUnfinished when only the final "PASS" is
+// missing. A t.Skip ends with exit 0 and "PASS", and os.Exit(0) ends with
+// exit 0 and no "PASS": neither says anything about the code. The PoC
+// controls this output, so these lines can only withhold a pass, never
+// prove one. Program PoCs always pass here.
+func passedAllRequested(p PoC, out []byte) string {
+	if p.Shape != ShapeTest && p.Shape != ShapeFuzz {
 		return ""
 	}
-	passed := map[string]bool{}
-	for _, l := range splitLines(out) {
+	names := p.requestedTests()
+	passed := map[string]int{}
+	// Line indexes of each first "--- PASS:" and of the last "PASS".
+	final := -1
+	for i, l := range splitLines(out) {
 		if len(l) > maxLineBytes {
+			continue
+		}
+		if l == "PASS" {
+			final = i
 			continue
 		}
 		trimmed := strings.TrimLeft(l, " \t")
@@ -115,15 +132,21 @@ func passedAllRequested(p PoC, out []byte) string {
 				}
 			}
 		case "PASS":
-			if trimmed == l {
-				passed[m[2]] = true
+			if _, seen := passed[m[2]]; !seen && trimmed == l {
+				passed[m[2]] = i
 			}
 		}
 	}
+	last := -1
 	for _, n := range names {
-		if !passed[n] {
+		i, ok := passed[n]
+		if !ok {
 			return ReasonNoTestsRan
 		}
+		last = max(last, i)
+	}
+	if final <= last {
+		return ReasonUnfinished
 	}
 	return ""
 }

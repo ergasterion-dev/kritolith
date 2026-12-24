@@ -169,6 +169,13 @@ func TestPassedAllRequested(t *testing.T) {
 		{"fuzz parent passes", "--- PASS: FuzzX (0.00s)\n    --- PASS: FuzzX/s1 (0.00s)\nPASS\n", fuzz, ""},
 		{"fuzz seed skipped", "--- PASS: FuzzX (0.00s)\n    --- SKIP: FuzzX/s1 (0.00s)\nPASS\n", fuzz, ReasonSkipped},
 		{"fuzz no result", "PASS\n", fuzz, ReasonNoTestsRan},
+		{"coverage follows the final PASS", "--- PASS: TestA (0.00s)\nPASS\ncoverage: 66.7% of statements in m\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ""},
+		{"CRLF output", "--- PASS: TestA (0.00s)\r\nPASS\r\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ""},
+		{"no final PASS", "--- PASS: TestA (0.00s)\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ReasonUnfinished},
+		{"PASS only before the test's result", "PASS\n--- PASS: TestA (0.00s)\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ReasonUnfinished},
+		{"PASS between two results", "--- PASS: TestA (0.00s)\nPASS\n--- PASS: TestB (0.00s)\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA", "TestB"}}, ReasonUnfinished},
+		{"indented or longer PASS is not the final line", "--- PASS: TestA (0.00s)\n    PASS\nPASSED\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ReasonUnfinished},
+		{"fuzz without final PASS", "--- PASS: FuzzX (0.00s)\n    --- PASS: FuzzX/s1 (0.00s)\n", fuzz, ReasonUnfinished},
 		{"program", "", PoC{Shape: ShapeProgram}, ""},
 	}
 	for _, tt := range tests {

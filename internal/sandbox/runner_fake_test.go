@@ -235,6 +235,10 @@ func (f *fakeDriver) phases() []string {
 
 const passOut = "=== RUN   TestPoC\n--- PASS: TestPoC (0.00s)\nPASS\n"
 
+// unfinishedOut is a test that passed in a process that exited 0 before
+// the testing package printed its final PASS.
+const unfinishedOut = "=== RUN   TestPoC\n--- PASS: TestPoC (0.00s)\n"
+
 const panicOut = `=== RUN   TestPoC
 --- FAIL: TestPoC (0.00s)
 panic: runtime error: index out of range [3] with length 0 [recovered]

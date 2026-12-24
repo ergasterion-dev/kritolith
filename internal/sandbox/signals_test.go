@@ -422,3 +422,39 @@ func TestAnalyzeLeavesSkipsToTheRunner(t *testing.T) {
 		t.Fatal("ReasonSkipped missing from validReasons")
 	}
 }
+
+// Signal 3 needs a --- FAIL: line of a requested test (or one of its
+// subtests or seeds). A line cut off at the output cap still counts.
+func TestFailingTestMustBeRequested(t *testing.T) {
+	targets := Targets{Module: "example.com/m", Files: []string{"vuln/vuln.go"}, Tests: []string{"TestPoC", "TestOther"}}
+	tests := []struct {
+		name, out string
+		truncated bool
+		want      string // the test named in Detail; "" is no signal
+	}{
+		{name: "requested", out: "--- FAIL: TestPoC (0.00s)\nFAIL\n", want: "TestPoC"},
+		{name: "second requested", out: "--- FAIL: TestOther (0.00s)\n", want: "TestOther"},
+		{name: "subtest or seed", out: "    --- FAIL: TestPoC/seed1 (0.00s)\n", want: "TestPoC/seed1"},
+		{name: "another test, then the requested one", out: "--- FAIL: TestX (0.00s)\n--- FAIL: TestPoC (0.00s)\n", want: "TestPoC"},
+		{name: "another test only", out: "--- FAIL: TestX (0.00s)\nFAIL\n"},
+		{name: "a longer name", out: "--- FAIL: TestPoCx (0.00s)\n"},
+		{name: "name cut at the cap", out: "noise\n--- FAIL: TestPo", truncated: true, want: "TestPo"},
+		{name: "short name, output not truncated", out: "noise\n--- FAIL: TestPo"},
+		{name: "short name before the last line", out: "--- FAIL: TestPo\nmore", truncated: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Analyze(RunOutput{ExitCode: 1, Truncated: tt.truncated, Output: []byte(tt.out),
+				Coverage: []byte("mode: set\nexample.com/m/vuln/vuln.go:4.27,6.2 1 1\n")}, targets)
+			if tt.want == "" {
+				if got.Kind != KindNone {
+					t.Fatalf("got %+v, want no signal", got)
+				}
+				return
+			}
+			if got.Kind != KindFailingTest || !strings.HasPrefix(got.Detail, tt.want+" failed") {
+				t.Fatalf("got %+v, want a failing-test signal for %s", got, tt.want)
+			}
+		})
+	}
+}

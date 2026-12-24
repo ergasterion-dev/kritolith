@@ -444,6 +444,7 @@ func (r *Runner) attemptAt(ctx context.Context, src Source, ref string, p PoC, h
 	}
 	targets := TargetsFromClaims(kept, module)
 	targets.FuncRanges = ranges
+	targets.Tests = p.requestedTests()
 	_, targets.PoCFiles = pocPaths(p, modRoot, dir)
 	if len(targets.Funcs) == 0 && len(targets.Files) == 0 {
 		a.notes = append(a.notes, "no verified claim names code in this module, so no run can reproduce")
@@ -561,6 +562,9 @@ func (r *Runner) attemptAt(ctx context.Context, src Source, ref string, p PoC, h
 		case ReasonSkipped:
 			a.signal = none(ReasonSkipped, "a requested test was skipped")
 			return a.fail("the run exited 0 but a requested test was skipped, which says nothing about the code")
+		case ReasonUnfinished:
+			a.signal = none(ReasonUnfinished, "the final PASS line is missing")
+			return a.fail("the run exited 0 but did not show that it finished (no final PASS line, as when the process calls os.Exit)")
 		}
 		a.signal = none(ReasonNoTestsRan, "a requested test did not pass")
 		return a.fail("the run exited 0 but a requested test did not pass or never ran")
