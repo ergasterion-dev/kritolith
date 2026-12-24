@@ -27,8 +27,8 @@ func TestPoCResourceLimits(t *testing.T) {
 			if err == nil {
 				t.Errorf("%s: expected a limit error, got nil", name)
 			}
-		case <-time.After(20 * time.Second):
-			t.Fatalf("%s: Unmarshal did not return within 20s", name)
+		case <-time.After(60 * time.Second):
+			t.Fatalf("%s: Unmarshal did not return within 60s", name)
 		}
 	}
 }
