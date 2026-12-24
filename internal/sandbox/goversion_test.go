@@ -3,6 +3,7 @@ package sandbox
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -98,6 +99,15 @@ func TestRootfsLinknameCheckOff(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, false},
+		{"go dir links outside the rootfs", func(t *testing.T, r string) {
+			linkedGoDir(t, r, t.TempDir(), false)
+		}, false},
+		{"go dir links outside the rootfs, relative", func(t *testing.T, r string) {
+			linkedGoDir(t, r, t.TempDir(), true)
+		}, false},
+		{"go dir links inside the rootfs", func(t *testing.T, r string) {
+			linkedGoDir(t, r, filepath.Join(r, "opt"), true)
+		}, true},
 		{"unreadable", func(t *testing.T, r string) {
 			if os.Geteuid() == 0 {
 				t.Skip("root reads any file")
@@ -121,6 +131,47 @@ func TestRootfsLinknameCheckOff(t *testing.T) {
 			}
 		})
 	}
+}
+
+// linkedGoDir makes <rootfs>/usr/local/go a symlink to a directory
+// under base that holds a VERSION file.
+func linkedGoDir(t *testing.T, rootfs, base string, relative bool) {
+	t.Helper()
+	writeGoVersion(t, base, "go1.27.4\n")
+	target := filepath.Join(base, "usr", "local", "go")
+	link := filepath.Join(rootfs, "usr", "local", "go")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if relative {
+		rel, err := filepath.Rel(filepath.Dir(link), target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target = rel
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A rootfs replaced under a long-lived Runner is seen by the next run.
+func TestRunnerRereadsRootfsGoVersion(t *testing.T) {
+	fx := newFixture(t, map[string]step{"ref/run": stepPass})
+	for _, tt := range []struct {
+		version string
+		want    bool
+	}{{"go1.22.9\n", false}, {"go1.27.4\n", true}, {"go1.22.9\n", false}} {
+		writeGoVersion(t, fx.rootfs, tt.version)
+		res := fx.run(t, Request{})
+		if got := hasNote(res.Repro, linknameOffNote); got != tt.want {
+			t.Fatalf("%q: linkname note = %v, want %v (%q)", tt.version, got, tt.want, res.Repro.Notes)
+		}
+	}
+}
+
+func hasNote(rr *report.ReproResult, note string) bool {
+	return rr != nil && slices.Contains(rr.Notes, note)
 }
 
 // TestRunnerBuildLinknameFlag checks the exact build command of every
@@ -184,6 +235,14 @@ func TestRunnerBuildLinknameFlag(t *testing.T) {
 				res := fx.run(t, sh.req)
 				if !sh.wantResult(res) {
 					t.Fatalf("result %+v (repro %+v)", res, res.Repro)
+				}
+				if got := hasNote(res.Repro, linknameOffNote); got != v.flag {
+					t.Errorf("linkname note = %v, want %v (%q)", got, v.flag, res.Repro.Notes)
+				}
+				if sh.builds == 2 {
+					if got := hasNote(res.Repro.Control, linknameOffNote); got != v.flag {
+						t.Errorf("control linkname note = %v, want %v (%q)", got, v.flag, res.Repro.Control.Notes)
+					}
 				}
 				want := sh.pre + sh.post
 				if v.flag {

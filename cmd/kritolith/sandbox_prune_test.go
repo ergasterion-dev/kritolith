@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -338,5 +341,95 @@ func TestNewProcessorLogRetention(t *testing.T) {
 				t.Fatalf("old log dir gone = %v, want %v", gone, tt.wantGone)
 			}
 		})
+	}
+}
+
+// captureLogs sends slog output to the returned buffer for one test.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &buf
+}
+
+// A directory that pruning skips is warned about once per path, not on
+// every pass.
+func TestSandboxLogPruneWarnsOncePerPath(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, data string)
+		want  int // warnings over three passes
+	}{
+		{"two skipped report dirs", func(t *testing.T, data string) {
+			for _, id := range []string{"A", "B"} {
+				d := mkLogDir(t, data, id, old)
+				if err := os.Mkdir(filepath.Join(d, "sub"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, 2},
+		{"logs dir is a file", func(t *testing.T, data string) {
+			if err := os.WriteFile(filepath.Join(data, sandboxLogsDir), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			data := t.TempDir()
+			tt.setup(t, data)
+			p := newLogPruner(data, 1, func() time.Time { return now })
+			for range 3 {
+				p.prune()
+			}
+			if got := strings.Count(logs.String(), "level=WARN"); got != tt.want {
+				t.Fatalf("%d warnings, want %d:\n%s", got, tt.want, logs)
+			}
+		})
+	}
+}
+
+// A removal that fails stops neither the other files of the directory
+// nor the other directories.
+func TestSandboxLogPruneFailedRemoval(t *testing.T) {
+	captureLogs(t)
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	data := t.TempDir()
+	stuck := mkLogDir(t, data, "A", old, "build.log", "fetch.log", "run.log")
+	other := mkLogDir(t, data, "B", old, "run.log")
+	orig := removeLogFile
+	t.Cleanup(func() { removeLogFile = orig })
+	failed := ""
+	removeLogFile = func(r *os.Root, name string) error {
+		// The first removal of all fails, whatever the listing order.
+		if failed == "" {
+			failed = name
+			return errors.New("busy")
+		}
+		return orig(r, name)
+	}
+	p := newLogPruner(data, 1, func() time.Time { return now })
+	p.prune()
+	// The listing order decides which directory meets the failure; the
+	// other one must be gone.
+	hit := stuck
+	if !exists(stuck) {
+		hit = other
+	}
+	if exists(stuck) && exists(other) {
+		t.Fatal("the failure stopped the other directory")
+	}
+	left, err := os.ReadDir(hit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 1 || left[0].Name() != failed {
+		t.Fatalf("left %v, want only %q", left, failed)
 	}
 }

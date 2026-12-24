@@ -351,33 +351,10 @@ func (r *Runner) runPhaseSpec(l layout, args []string, dir string) RunSpec {
 }
 
 // raceAvailable reports, once per Runner, whether the rootfs has a C
-// compiler, which -race needs (through cgo). It only reads the rootfs
-// directory listing; links that leave the rootfs are not followed.
+// compiler (preflight.go).
 func (r *Runner) raceAvailable() bool {
-	r.raceOnce.Do(func() {
-		t := DirTree(r.cfg.Rootfs)
-		for _, d := range []string{"usr/bin", "usr/local/bin", "bin"} {
-			names, err := t.ReadDir(d)
-			if err != nil {
-				continue
-			}
-			for _, n := range names {
-				if n == "gcc" || n == "cc" || n == "clang" {
-					r.race = true
-					return
-				}
-			}
-		}
-	})
+	r.raceOnce.Do(func() { r.race = hasCCompiler(r.cfg.Rootfs) })
 	return r.race
-}
-
-// linknameCheckOff reports, once per Runner, whether builds pass the
-// linker flag that turns the linkname check off: the rootfs Go is 1.23
-// or newer (goversion.go).
-func (r *Runner) linknameCheckOff() bool {
-	r.linknameOnce.Do(func() { r.noLinkname = rootfsLinknameCheckOff(r.cfg.Rootfs) })
-	return r.noLinkname
 }
 
 // phaseFailure is the Inconclusive reason for a fetch or build that
@@ -509,7 +486,13 @@ func (r *Runner) attemptAt(ctx context.Context, src Source, ref string, p PoC, h
 	if err := r.ownScratch(work); err != nil {
 		return a.fail("could not hand the scratch directory to the sandbox user")
 	}
-	out, err = r.d.Run(ctx, r.buildSpec(l, buildArgs(p, module, modRoot, dir, race, r.linknameCheckOff(), coverPkgs), modRoot, race))
+	// Read for every attempt: the operator may replace the rootfs while
+	// the Runner lives.
+	noLinkname := rootfsLinknameCheckOff(r.cfg.Rootfs)
+	if noLinkname {
+		a.notes = append(a.notes, linknameOffNote)
+	}
+	out, err = r.d.Run(ctx, r.buildSpec(l, buildArgs(p, module, modRoot, dir, race, noLinkname, coverPkgs), modRoot, race))
 	a.record(PhaseBuild, out.Output)
 	if err != nil || out.TimedOut || out.OOM || out.ExitCode != 0 {
 		why := phaseFailure(ctx, PhaseBuild, out, err)

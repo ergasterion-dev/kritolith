@@ -2,9 +2,12 @@ package sandbox
 
 import (
 	"bytes"
-	"path/filepath"
+	"fmt"
+	"io"
+	"os"
 	"regexp"
 	"strconv"
+	"syscall"
 )
 
 // Since Go 1.23 the linker refuses //go:linkname references to
@@ -25,6 +28,10 @@ const (
 	// rootfsGoVersionFile is the release file of the rootfs's Go, as
 	// the official images ship it. Its first line is "go1.27.4".
 	rootfsGoVersionFile = "usr/local/go/VERSION"
+
+	// linknameOffNote goes on the result of a build that passed the
+	// flag.
+	linknameOffNote = "the linker's linkname check was off for this build (" + ldflagNoLinknameCheck + ")"
 
 	// goVersionBytes is how much of the version file is read.
 	goVersionBytes = 64
@@ -54,15 +61,44 @@ func parseGoRelease(b []byte) (major, minor int, ok bool) {
 
 // rootfsLinknameCheckOff reports whether builds in this rootfs pass
 // -checklinkname=0: its Go is a release, 1.23 or newer. A version file
-// that is missing, unreadable, not a regular file or not a release
-// name means false, which is the build command without the flag. It
-// never fails: the rootfs is the operator's, and an unknown version
-// must not stop a run.
+// that is missing, unreadable, not a regular file, reached through a
+// link that leaves the rootfs, or not a release name means false, which
+// is the build command without the flag. It never fails: the rootfs is
+// the operator's, and an unknown version must not stop a run.
 func rootfsLinknameCheckOff(rootfs string) bool {
-	b, err := readBounded(filepath.Join(rootfs, filepath.FromSlash(rootfsGoVersionFile)), goVersionBytes)
+	b, err := readRootfsFile(rootfs, rootfsGoVersionFile, goVersionBytes)
 	if err != nil {
 		return false
 	}
 	major, minor, ok := parseGoRelease(b)
 	return ok && (major > 1 || (major == 1 && minor >= 23))
+}
+
+// readRootfsFile reads at most limit bytes of the regular file name
+// (rootfs-relative). It goes through an os.Root, so no symlink on the
+// way can lead outside the rootfs; name itself must not be a symlink.
+func readRootfsFile(rootfs, name string, limit int64) ([]byte, error) {
+	root, err := os.OpenRoot(rootfs)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: open rootfs: %w", err)
+	}
+	defer root.Close()
+	// Before the open, so that a FIFO or device is never opened.
+	fi, err := root.Lstat(name)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: rootfs file: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("sandbox: rootfs file %s is not a regular file", name)
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: rootfs file: %w", err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: rootfs file: %w", err)
+	}
+	return b, nil
 }

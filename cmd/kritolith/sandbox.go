@@ -97,6 +97,9 @@ func buildSandbox(cfg config.Sandbox, gs *ground.Service, dataDir string, stderr
 	case err != nil:
 		return nil, fmt.Errorf("sandbox: %w", err)
 	}
+	for _, w := range sandbox.RootfsWarnings(cfg.Rootfs, dataDir) {
+		fmt.Fprintf(stderr, "kritolith: WARNING: %s\n", w)
+	}
 	return r, nil
 }
 
@@ -278,8 +281,9 @@ type logPruner struct {
 	now    func() time.Time
 	uid    uint32 // only directories owned by this user are removed
 
-	mu   sync.Mutex
-	last time.Time // when prune last ran; zero before the first run
+	mu     sync.Mutex
+	last   time.Time       // when prune last ran; zero before the first run
+	warned map[string]bool // paths already warned about
 }
 
 // newLogPruner returns a pruner for the logs under dataDir, or nil when
@@ -293,6 +297,7 @@ func newLogPruner(dataDir string, retentionDays int, now func() time.Time) *logP
 		maxAge: time.Duration(retentionDays) * 24 * time.Hour,
 		now:    now,
 		uid:    uint32(os.Geteuid()),
+		warned: map[string]bool{},
 	}
 }
 
@@ -316,8 +321,8 @@ func (p *logPruner) pruneIfDue() {
 // time is more than maxAge ago. A candidate is an entry directly under
 // sandbox-logs whose name is a report id and that is a real directory
 // (not a symlink) owned by uid; every other entry is left as it is.
-// Failures are logged, without any log content, and pruning goes on
-// with the next directory.
+// Failures are logged, without any log content, once per path, and
+// pruning goes on with the next directory.
 func (p *logPruner) prune() {
 	cutoff := p.now().Add(-p.maxAge)
 	lfi, err := os.Lstat(p.root)
@@ -325,16 +330,16 @@ func (p *logPruner) prune() {
 		return // no logs kept yet
 	}
 	if err != nil {
-		slog.Default().Warn("sandbox logs: pruning skipped", "error", err)
+		p.warnOnce(p.root, "sandbox logs: pruning skipped", "error", err)
 		return
 	}
 	if !lfi.IsDir() || !ownedBy(lfi, p.uid) {
-		slog.Default().Warn("sandbox logs: pruning skipped: the logs directory is not a directory owned by this user")
+		p.warnOnce(p.root, "sandbox logs: pruning skipped: the logs directory is not a directory owned by this user")
 		return
 	}
 	root, err := os.OpenRoot(p.root)
 	if err != nil {
-		slog.Default().Warn("sandbox logs: pruning skipped", "error", err)
+		p.warnOnce(p.root, "sandbox logs: pruning skipped", "error", err)
 		return
 	}
 	defer root.Close()
@@ -342,7 +347,7 @@ func (p *logPruner) prune() {
 	// opened the directory that Lstat saw.
 	names, err := readRootDir(root, lfi)
 	if err != nil {
-		slog.Default().Warn("sandbox logs: pruning skipped", "error", err)
+		p.warnOnce(p.root, "sandbox logs: pruning skipped", "error", err)
 		return
 	}
 	for _, name := range names {
@@ -350,10 +355,24 @@ func (p *logPruner) prune() {
 			continue
 		}
 		if err := p.pruneReport(root, name, cutoff); err != nil {
-			slog.Default().Warn("sandbox logs: report logs not pruned", "report_id", name, "error", err)
+			p.warnOnce(filepath.Join(p.root, name), "sandbox logs: report logs not pruned", "report_id", name, "error", err)
 		}
 	}
 }
+
+// warnOnce logs a warning about path unless this pruner already has.
+// The caller holds mu, or is the only user of p.
+func (p *logPruner) warnOnce(path, msg string, args ...any) {
+	if p.warned[path] {
+		return
+	}
+	p.warned[path] = true
+	slog.Default().Warn(msg, args...)
+}
+
+// removeLogFile removes one file of a report's log directory; tests
+// replace it.
+var removeLogFile = (*os.Root).Remove
 
 // pruneReport removes the directory name under root, with the files in
 // it, if nothing in it was modified after cutoff. It returns nil for an
@@ -397,7 +416,7 @@ func (p *logPruner) pruneReport(root *os.Root, name string, cutoff time.Time) er
 	// since the listing makes the last Remove fail and stays.
 	var errs []error
 	for _, f := range files {
-		if err := dir.Remove(f); err != nil {
+		if err := removeLogFile(dir, f); err != nil {
 			errs = append(errs, err)
 		}
 	}

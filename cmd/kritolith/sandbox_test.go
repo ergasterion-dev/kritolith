@@ -495,3 +495,32 @@ func TestRunReportBuildsTheSandboxOnlyForAPoC(t *testing.T) {
 		})
 	}
 }
+
+// A rootfs the sandbox will have trouble with is reported once at
+// startup; the sandbox stays in use.
+func TestNewProcessorRootfsWarnings(t *testing.T) {
+	stubSandbox(t, func(string, string) error { return nil },
+		func(config.Sandbox, sandbox.SourceResolver, string, string) (sandboxRunner, error) {
+			return &fakeSandbox{}, nil
+		})
+	var errOut bytes.Buffer
+	pr, err := newProcessor(context.Background(), sandboxCfg("/etc"), filepath.Join(t.TempDir(), "data"), &errOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.close()
+	if pr.sandbox == nil {
+		t.Fatal("a warning must not disable the sandbox")
+	}
+	got := errOut.String()
+	for _, want := range []string{"mount deny list", "no C compiler"} {
+		if strings.Count(got, want) != 1 {
+			t.Errorf("stderr = %q, want %q once", got, want)
+		}
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(got, "\n"), "\n") {
+		if !strings.HasPrefix(line, "kritolith: WARNING: ") {
+			t.Errorf("line %q is not a warning", line)
+		}
+	}
+}
