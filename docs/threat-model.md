@@ -156,7 +156,7 @@ These are real and not yet fixed.
 - **Model prompts contain the whole report.** With `allow_cloud: true` the report text goes to that provider. This is the documented meaning of the setting, and it is why it is off by default.
 - **`kritolith osv sync` indexes one Go package per advisory.** An advisory that affects several modules is found only under the first.
 - **A hostile PoC can forge `REPRODUCED`.** See the sandbox section below.
-- **The sandbox tests are manual.** They need a real `runsc` and are not part of `make ci`. The recorded runs are on Ubuntu 24.04 arm64.
+- **The sandbox tests are manual.** They need a real `runsc` and are not part of `make ci`. The recorded runs are on Ubuntu 24.04, arm64 and x86_64.
 - **Sandbox builds switch off the linker's linkname check** when the rootfs Go is 1.23 or newer, so that old refs still link. No verdict note records it.
 - **`check --ghsa` and `serve` never run a PoC.** An advisory carries no attachments, and code blocks in a report are not run.
 - **Fuzzing is not continuous.** The fuzz targets below run as ordinary tests on their seed inputs in CI. Longer runs are manual.
