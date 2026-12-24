@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 
@@ -15,6 +16,19 @@ import (
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
+
+// resolveVersion prefers the linked-in version. Without one, as after
+// "go install module@tag", it uses the module version Go recorded in the
+// binary.
+func resolveVersion(linked string, info *debug.BuildInfo) string {
+	if linked != "dev" || info == nil {
+		return linked
+	}
+	if v := info.Main.Version; v != "" && v != "(devel)" {
+		return v
+	}
+	return linked
+}
 
 const usage = `Usage: kritolith <command> [flags]
 
@@ -68,7 +82,8 @@ func runIO(ctx context.Context, args []string, stdin io.Reader, stdout, stderr i
 	case "osv":
 		return runOSV(ctx, args[1:], stdout, stderr)
 	case "version":
-		fmt.Fprintf(stdout, "kritolith %s\n", version)
+		info, _ := debug.ReadBuildInfo() // info is nil when not available
+		fmt.Fprintf(stdout, "kritolith %s\n", resolveVersion(version, info))
 		return 0
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
