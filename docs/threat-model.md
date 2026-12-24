@@ -32,7 +32,7 @@ Found a hole in any of this? Please report it privately: see [SECURITY.md](../SE
 
 - The report file must be a regular file of at most 1 MiB. It is opened non-blocking, so a FIFO or device cannot hang the run. Invalid UTF-8 is replaced.
 - A PoC directory may hold at most 64 files and 8 MiB in total. Symlinks, devices, FIFOs and sockets anywhere in the tree are an error, not skipped. Files are opened through an `os.Root` on the directory, so a path swapped for a symlink mid-walk cannot lead outside it.
-- A PoC is Go files or fuzz seeds (`testdata/fuzz/FuzzX/seed`). Any other file in the directory makes the sandbox refuse the whole PoC (`NEEDS_INFO`): nothing is filtered out and run. The reason names the refused files, escaped, and counts those past 2 KiB.
+- A PoC is Go files or fuzz seeds (`testdata/fuzz/FuzzX/seed`). Any other file in the directory makes the sandbox refuse the whole PoC (`NEEDS_INFO`): nothing is filtered out and run. The reason names the refused files, escaped, and counts those past 2 KiB; for more than 64 files it gives only the count.
 - **PoC files are never run on the host.** They run only inside the [sandbox](#sandbox-what-it-does-and-does-not-guarantee), when one is configured.
 - `--repo` must match `owner/name` with a restricted character set. The ref must pass `report.ValidateRef`, which is stricter than git: no leading `-`, no `..`, `@`, `~`, `^`, `:` or whitespace, no path component starting with `.` or ending in `.lock`.
 
