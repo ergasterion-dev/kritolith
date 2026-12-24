@@ -77,7 +77,7 @@ flowchart LR
 | **Sandbox** | Builds and runs the PoC under [gVisor](https://gvisor.dev) with no network, hard CPU/memory/PID limits, and a control run at `HEAD`. |
 | **Verdict** | Writes a short, factual verdict plus an evidence bundle signed with ed25519, so anyone can check it wasn't altered. |
 
-**Built today:** intake from a local file, a raw email message, or one GitHub advisory at a time; extract, ground, dedupe, and signed verdicts. **Built, still being hardened:** the gVisor sandbox that reproduces a PoC (see [docs/sandbox.md](docs/sandbox.md)). On the corpus, 15 of 20 real PoC reports reproduce with it. See [Roadmap](#roadmap).
+**Built today:** intake from a local file, a raw email message, or one GitHub advisory at a time; extract, ground, dedupe, and signed verdicts. **Built, still being hardened:** the gVisor sandbox that reproduces a PoC (see [docs/sandbox.md](docs/sandbox.md)). On the corpus, 17 of 20 real PoC reports reproduced with it in the last complete run. See [Roadmap](#roadmap).
 
 ## Verdicts
 
@@ -237,7 +237,7 @@ Version 1 deliberately stays narrow.
 
 ## Where it stands
 
-Progress is measured on a public eval corpus in [`testdata/corpus`](testdata/corpus): 24 real Go advisories and 20 deliberately fabricated reports. `make eval` prints the scoreboard. Results on 2026-11-11, with no LLM configured:
+Progress is measured on a public eval corpus in [`testdata/corpus`](testdata/corpus): 24 real Go advisories and 20 deliberately fabricated reports. `make eval` prints the scoreboard. Results of the last complete run (2026-11-27, commit `5cf1484`, gVisor on Ubuntu 24.04 arm64, no LLM configured):
 
 | Target | v1 goal | Now |
 |---|---|---|
@@ -245,11 +245,11 @@ Progress is measured on a public eval corpus in [`testdata/corpus`](testdata/cor
 | Real reports wrongly marked `LIKELY_DUPLICATE` | **0** | **0 of 24** |
 | Fabricated reports with fake code caught by grounding | ≥ 80% | 9 of 15 (60%) |
 | Duplicate top-1 accuracy | ≥ 80% | 3 of 3 |
-| Real reports with runnable PoCs reproduced | ≥ 60% | 0 of 20 with a PoC: the sandbox is not built |
+| Real reports with runnable PoCs reproduced | ≥ 60% | 17 of 20 (85%) |
 
-The six fabricated reports that are not caught cite an invented package-level function by bare name, or an invented file by bare name (`remote_fetch.go` rather than `internal/remote_fetch.go`). Kritolith answers `INCONCLUSIVE` for those and shows "not found" in the evidence, instead of risking a wrong rejection: real reports name functions and files from the standard library, a dependency or an upstream project all the time. What it does reject is a claim tied to this repository: a method on one of its types, a file in one of its directories, a package under its own module path. Overall, 14 of 44 cases get exactly the expected verdict; the 24 real advisories are `INCONCLUSIVE` today because their expected verdict needs the sandbox.
+The six fabricated reports that are not caught cite an invented package-level function by bare name, or an invented file by bare name (`remote_fetch.go` rather than `internal/remote_fetch.go`). Kritolith answers `INCONCLUSIVE` for those and shows "not found" in the evidence, instead of risking a wrong rejection: real reports name functions and files from the standard library, a dependency or an upstream project all the time. What it does reject is a claim tied to this repository: a method on one of its types, a file in one of its directories, a package under its own module path. Overall, 35 of 44 cases got exactly the expected verdict: the other nine are those six and three real PoCs that ended `INCONCLUSIVE`, one of which has since reproduced on newer code. Without a sandbox, a report with a PoC ends `INCONCLUSIVE`.
 
-Most corpus reports are written for the corpus, so the build is also run over the text of published security advisories, fetched with `kritolith check --ghsa`: 200 advisories from 35 Go projects at the last count. Those runs found four ways a genuine advisory could be rejected, all fixed, and each is now a corpus case:
+Most corpus reports are written for the corpus, so the build is also run over the text of published security advisories, fetched with `kritolith check --ghsa`: 200 advisories from 35 Go projects at the last full count, on 2026-11-11. Those runs found four ways a genuine advisory could be rejected, all fixed, and each is now a corpus case:
 
 | What the advisory did | What went wrong | Case |
 |---|---|---|
