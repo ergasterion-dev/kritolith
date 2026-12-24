@@ -94,29 +94,34 @@ func (p PoC) requestedTests() []string {
 
 // passedAllRequested decides whether a test or fuzz run that exited 0
 // really passed: every requested test (or the fuzz target) has its own
-// top-level "--- PASS: <name>" line, the testing package's final "PASS"
-// line comes after all of them, and nothing requested, nor any of its
-// subtests or seeds, was skipped. It returns "" when it passed,
-// ReasonSkipped when something was skipped, ReasonNoTestsRan when a test
-// has no PASS line, ReasonUnfinished when only the final "PASS" is
-// missing. A t.Skip ends with exit 0 and "PASS", and os.Exit(0) ends with
-// exit 0 and no "PASS": neither says anything about the code. The PoC
-// controls this output, so these lines can only withhold a pass, never
-// prove one. Program PoCs always pass here.
-func passedAllRequested(p PoC, out []byte) string {
+// top-level "--- PASS: <name>" line, the run shows that it finished, and
+// nothing requested, nor any of its subtests or seeds, was skipped. It
+// finished when a line ending in the testing package's "PASS" follows
+// those results (other output may be glued before it), or when it left a
+// coverage profile (a PoC may redirect os.Stdout, which loses "PASS"; the
+// testing package writes the profile after the tests, os.Exit does not).
+// It returns "" when it passed, ReasonSkipped when something was skipped,
+// ReasonNoTestsRan when a test has no PASS line, ReasonUnfinished when
+// only the proof of finishing is missing. A t.Skip ends with exit 0 and
+// "PASS", and os.Exit(0) ends with exit 0 and neither proof: neither says
+// anything about the code. The PoC controls its output and the profile,
+// so they can only withhold a pass, never prove one. Program PoCs always
+// pass here.
+func passedAllRequested(p PoC, out, coverage []byte) string {
 	if p.Shape != ShapeTest && p.Shape != ShapeFuzz {
 		return ""
 	}
 	names := p.requestedTests()
 	passed := map[string]int{}
-	// Line indexes of each first "--- PASS:" and of the last "PASS".
+	// Line indexes of each first "--- PASS:" and of the last line ending
+	// in "PASS".
 	final := -1
 	for i, l := range splitLines(out) {
-		if len(l) > maxLineBytes {
-			continue
-		}
-		if l == "PASS" {
+		// Before the length cap: glued output can make this line long.
+		if strings.HasSuffix(l, "PASS") {
 			final = i
+		}
+		if len(l) > maxLineBytes {
 			continue
 		}
 		trimmed := strings.TrimLeft(l, " \t")
@@ -145,7 +150,7 @@ func passedAllRequested(p PoC, out []byte) string {
 		}
 		last = max(last, i)
 	}
-	if final <= last {
+	if final <= last && len(coverage) == 0 {
 		return ReasonUnfinished
 	}
 	return ""

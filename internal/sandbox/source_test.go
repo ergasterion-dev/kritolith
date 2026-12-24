@@ -174,14 +174,26 @@ func TestPassedAllRequested(t *testing.T) {
 		{"no final PASS", "--- PASS: TestA (0.00s)\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ReasonUnfinished},
 		{"PASS only before the test's result", "PASS\n--- PASS: TestA (0.00s)\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ReasonUnfinished},
 		{"PASS between two results", "--- PASS: TestA (0.00s)\nPASS\n--- PASS: TestB (0.00s)\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA", "TestB"}}, ReasonUnfinished},
-		{"indented or longer PASS is not the final line", "--- PASS: TestA (0.00s)\n    PASS\nPASSED\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ReasonUnfinished},
+		{"goroutine output glued before the final PASS", "--- PASS: TestA (0.00s)\n.....PASS\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ""},
+		{"long glued output before the final PASS", "--- PASS: TestA (0.00s)\n" + strings.Repeat(".", maxLineBytes) + "PASS\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ""},
+		{"a line that does not end in PASS", "--- PASS: TestA (0.00s)\nPASSED\nPASS.\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ReasonUnfinished},
+		{"glued PASS only before the result", "..PASS\n--- PASS: TestA (0.00s)\n", PoC{Shape: ShapeTest, TestNames: []string{"TestA"}}, ReasonUnfinished},
 		{"fuzz without final PASS", "--- PASS: FuzzX (0.00s)\n    --- PASS: FuzzX/s1 (0.00s)\n", fuzz, ReasonUnfinished},
 		{"program", "", PoC{Shape: ShapeProgram}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := passedAllRequested(tt.p, []byte(tt.out)); got != tt.want {
+			if got := passedAllRequested(tt.p, []byte(tt.out), nil); got != tt.want {
 				t.Fatalf("passedAllRequested = %q, want %q", got, tt.want)
+			}
+			// A coverage profile stands in for the final PASS line only:
+			// it never makes up for a missing or skipped test.
+			want := tt.want
+			if want == ReasonUnfinished {
+				want = ""
+			}
+			if got := passedAllRequested(tt.p, []byte(tt.out), []byte("mode: atomic\n")); got != want {
+				t.Fatalf("with coverage: passedAllRequested = %q, want %q", got, want)
 			}
 		})
 	}

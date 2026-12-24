@@ -550,7 +550,7 @@ func (r *Runner) attemptAt(ctx context.Context, src Source, ref string, p PoC, h
 	case sig.Kind != KindNone:
 		return a
 	case sig.Reason == ReasonPassed:
-		switch passedAllRequested(p, out.Output) {
+		switch passedAllRequested(p, out.Output, out.Coverage) {
 		case "":
 			if !race {
 				// A clean run without the race detector says nothing
@@ -563,8 +563,8 @@ func (r *Runner) attemptAt(ctx context.Context, src Source, ref string, p PoC, h
 			a.signal = none(ReasonSkipped, "a requested test was skipped")
 			return a.fail("the run exited 0 but a requested test was skipped, which says nothing about the code")
 		case ReasonUnfinished:
-			a.signal = none(ReasonUnfinished, "the final PASS line is missing")
-			return a.fail("the run exited 0 but did not show that it finished (no final PASS line, as when the process calls os.Exit)")
+			a.signal = none(ReasonUnfinished, "nothing shows that the test binary finished")
+			return a.fail("the run exited 0 but did not show that it finished: no final PASS line after the test results, and no coverage profile")
 		}
 		a.signal = none(ReasonNoTestsRan, "a requested test did not pass")
 		return a.fail("the run exited 0 but a requested test did not pass or never ran")

@@ -37,7 +37,8 @@ const (
 	// Analyze calls "passed" skipped a requested test (t.Skip exits 0).
 	ReasonSkipped = "skipped"
 	// ReasonUnfinished is also the Runner's: every requested test printed
-	// "--- PASS:", but the final "PASS" of the testing package is missing.
+	// "--- PASS:", but there is neither the final "PASS" of the testing
+	// package nor a coverage profile.
 	ReasonUnfinished = "unfinished"
 )
 
