@@ -138,7 +138,7 @@ func TestOpenPragmasAndMigrations(t *testing.T) {
 	if err := s.db.QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
 		t.Fatalf("foreign_keys = %d, %v", fk, err)
 	}
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
 		t.Fatalf("user_version = %d, %v", version, err)
 	}
 	s.Close()
@@ -224,6 +224,13 @@ func TestMigrationBackfillsExistingClaimsRows(t *testing.T) {
 	if len(got.Claims) != 1 || got.Claims[0].DeclPkgDir != "" || got.Claims[0].DeclReceiver != "" || got.Claims[0].DeclName != "" {
 		t.Fatalf("claim = %+v, want empty decl_* fields backfilled by migration 0002's DEFAULT ''", got.Claims[0])
 	}
+	old, err := s.GetReport(ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.PoCDir != "" {
+		t.Fatalf("PoCDir = %q, want empty for a row saved before migration 0004", old.PoCDir)
+	}
 }
 
 func TestOpenRejectsNewerSchema(t *testing.T) {
@@ -242,6 +249,7 @@ func TestReportRoundTrip(t *testing.T) {
 	s, _ := openTemp(t)
 	ctx := context.Background()
 	want := sampleReport()
+	want.PoCDir = "internal/vuln"
 	if err := s.SaveReport(ctx, want); err != nil {
 		t.Fatal(err)
 	}

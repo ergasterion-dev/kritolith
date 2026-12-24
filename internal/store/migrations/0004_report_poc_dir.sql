@@ -1,0 +1,1 @@
+ALTER TABLE reports ADD COLUMN poc_dir TEXT NOT NULL DEFAULT '';

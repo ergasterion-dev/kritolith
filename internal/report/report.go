@@ -106,7 +106,7 @@ type Report struct {
 	// corpus case's poc_dir): the repository-relative directory the PoC
 	// belongs in. It never comes from report text. ValidatePoCDir
 	// checks it at the edge and the sandbox re-checks it against the
-	// tree. It is not persisted in the store.
+	// tree.
 	PoCDir string `json:"poc_dir,omitempty"`
 }
 

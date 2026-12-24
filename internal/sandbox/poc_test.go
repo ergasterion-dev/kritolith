@@ -477,3 +477,74 @@ func TestPlaceProgramModules(t *testing.T) {
 		t.Fatalf("different modules: %v", err)
 	}
 }
+
+// A refusal names every refused file, not only the first, so the
+// operator can fix the PoC directory in one go.
+func TestValidatePoCNamesEveryRefusedFile(t *testing.T) {
+	seed := art("testdata/fuzz/FuzzA/s", "x")
+	cases := []struct {
+		name    string
+		arts    []report.Artifact
+		want    []string
+		notWant []string
+	}{
+		{
+			"non go files", []report.Artifact{art("README.md", "r"), art("poc_test.go", testSrc), art("data.bin", "d")},
+			[]string{`"README.md"`, `"data.bin"`}, []string{`"poc_test.go"`},
+		},
+		{
+			"every kind of per-file rule",
+			[]report.Artifact{
+				art("sub/fixture.json", "{}"), art("_hidden_test.go", testSrc), art("broken_test.go", "package a\nfunc ("),
+				art("big_test.go", testSrc+strings.Repeat("//x\n", 70000)), art("dup_test.go", testSrc), art("DUP_test.go", testSrc),
+				art("notes.txt", "n"),
+			},
+			[]string{`"sub/fixture.json"`, `"_hidden_test.go"`, `"broken_test.go"`, `"big_test.go"`, `"DUP_test.go"`, `"notes.txt"`},
+			[]string{`"dup_test.go"`},
+		},
+		{
+			"files next to fuzz seeds", []report.Artifact{art("a_test.go", testSrc), seed, art("notes.txt", "n")},
+			[]string{`"a_test.go"`, `"notes.txt"`}, []string{`"testdata/fuzz/FuzzA/s"`},
+		},
+		{
+			"hostile name is escaped",
+			[]report.Artifact{art("a\x1b[31m\u202e.txt", "x"), art("b\n.txt", "x")},
+			[]string{`"a\x1b[31m\u202e.txt"`, `"b\n.txt"`}, []string{"\x1b", "\u202e", "\n"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := ValidatePoC(c.arts)
+			if !isNeedsInfo(err) {
+				t.Fatalf("err = %v, want *NeedsInfo", err)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("reason does not name %s: %q", w, err.Error())
+				}
+			}
+			for _, w := range c.notWant {
+				if strings.Contains(err.Error(), w) {
+					t.Errorf("reason contains %q: %q", w, err.Error())
+				}
+			}
+		})
+	}
+}
+
+func TestValidatePoCRefusalIsBounded(t *testing.T) {
+	arts := make([]report.Artifact, maxFiles)
+	for i := range arts {
+		arts[i] = art(fmt.Sprintf("%02d%s.txt", i, strings.Repeat("\u00e9", 100)), "x")
+	}
+	_, err := ValidatePoC(arts)
+	if !isNeedsInfo(err) {
+		t.Fatalf("err = %v, want *NeedsInfo", err)
+	}
+	if n := len(err.Error()); n > maxRefusalBytes+100 {
+		t.Fatalf("reason is %d bytes", n)
+	}
+	if !strings.Contains(err.Error(), "more refused files") {
+		t.Fatalf("reason does not count what it left out: %q", err.Error())
+	}
+}

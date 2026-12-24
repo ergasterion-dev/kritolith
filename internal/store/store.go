@@ -165,9 +165,9 @@ func (s *Store) SaveReport(ctx context.Context, r report.Report) error {
 		return fmt.Errorf("store: encode poc for %s: %w", r.ID, err)
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO reports (id, source, source_ref, repo, claimed_ref, title, body, poc_json, received_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, string(r.Source), r.SourceRef, r.Repo, r.ClaimedRef, r.Title, r.Body, pocJSON, formatTime(r.ReceivedAt))
+		INSERT INTO reports (id, source, source_ref, repo, claimed_ref, title, body, poc_json, received_at, poc_dir)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, string(r.Source), r.SourceRef, r.Repo, r.ClaimedRef, r.Title, r.Body, pocJSON, formatTime(r.ReceivedAt), r.PoCDir)
 	if err != nil {
 		return fmt.Errorf("store: save report %s: %w", r.ID, err)
 	}
@@ -183,9 +183,9 @@ func (s *Store) GetReport(ctx context.Context, id string) (report.Report, error)
 		receivedAt string
 	)
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, source, source_ref, repo, claimed_ref, title, body, poc_json, received_at
+		SELECT id, source, source_ref, repo, claimed_ref, title, body, poc_json, received_at, poc_dir
 		FROM reports WHERE id = ?`, id).
-		Scan(&r.ID, &source, &r.SourceRef, &r.Repo, &r.ClaimedRef, &r.Title, &r.Body, &pocJSON, &receivedAt)
+		Scan(&r.ID, &source, &r.SourceRef, &r.Repo, &r.ClaimedRef, &r.Title, &r.Body, &pocJSON, &receivedAt, &r.PoCDir)
 	if errors.Is(err, sql.ErrNoRows) {
 		return report.Report{}, fmt.Errorf("store: report %s: %w", id, ErrNotFound)
 	}

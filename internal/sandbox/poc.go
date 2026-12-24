@@ -27,6 +27,9 @@ const (
 	maxFiles     = 64
 	maxFileBytes = 256 << 10
 	maxNameBytes = 255
+	// maxRefusalBytes bounds the list of refused files in a reason,
+	// which goes into the verdict.
+	maxRefusalBytes = 2048
 )
 
 // Per-directory bounds on the repository source Kritolith reads and
@@ -208,7 +211,9 @@ func checkFuzzName(name string) error {
 }
 
 // ValidatePoC checks the PoC files and decides their shape. Every
-// failure is a *NeedsInfo. Go source is parsed, never built or run.
+// failure is a *NeedsInfo, and one caused by the files themselves
+// names each refused file, up to maxRefusalBytes. Go source is parsed,
+// never built or run.
 func ValidatePoC(arts []report.Artifact) (PoC, error) {
 	if len(arts) == 0 {
 		return PoC{}, needs("the report has no PoC files")
@@ -216,46 +221,95 @@ func ValidatePoC(arts []report.Artifact) (PoC, error) {
 	if len(arts) > maxFiles {
 		return PoC{}, needs("PoC has %d files; the limit is %d", len(arts), maxFiles)
 	}
+	refused := make([]string, len(arts)) // why, by file; "" is not refused
 	seen := make(map[string]bool, len(arts))
-	var fuzzFiles, plainFiles int
-	var fuzzName string
-	for _, a := range arts {
-		if len(a.Content) > maxFileBytes {
-			return PoC{}, needs("PoC file %s is %d bytes; the limit is %d", quote(a.Name), len(a.Content), maxFileBytes)
-		}
-		if strings.Contains(a.Name, "/") {
+	fuzzNames := map[string]bool{}
+	for i, a := range arts {
+		var fz string
+		switch {
+		case len(a.Content) > maxFileBytes:
+			refused[i] = fmt.Sprintf("PoC file %s is %d bytes; the limit is %d", quote(a.Name), len(a.Content), maxFileBytes)
+			continue
+		case strings.Contains(a.Name, "/"):
 			if err := checkFuzzName(a.Name); err != nil {
-				return PoC{}, needs("PoC file name %s is not allowed: %v", quote(a.Name), err)
+				refused[i] = fmt.Sprintf("PoC file name %s is not allowed: %v", quote(a.Name), err)
+				continue
 			}
-			fz, _, _ := fuzzParts(a.Name)
-			if fuzzName != "" && fuzzName != fz {
-				return PoC{}, needs("PoC has seeds for more than one fuzz target")
-			}
-			fuzzName = fz
-			fuzzFiles++
-		} else {
+			fz, _, _ = fuzzParts(a.Name)
+		default:
 			if err := checkName(a.Name); err != nil {
-				return PoC{}, needs("PoC file name %s is not allowed: %v", quote(a.Name), err)
+				refused[i] = fmt.Sprintf("PoC file name %s is not allowed: %v", quote(a.Name), err)
+				continue
 			}
-			plainFiles++
 		}
 		key := strings.ToLower(a.Name) // also collide on case-insensitive filesystems
 		if seen[key] {
-			return PoC{}, needs("PoC file name %s is duplicated", quote(a.Name))
+			refused[i] = fmt.Sprintf("PoC file name %s is duplicated", quote(a.Name))
+			continue
 		}
 		seen[key] = true
+		if fz != "" {
+			fuzzNames[fz] = true
+		}
 	}
+
+	// What a plain file may be depends on whether there are seeds.
+	var parsed []goFile
+	for i, a := range arts {
+		if refused[i] != "" || strings.Contains(a.Name, "/") {
+			continue
+		}
+		if len(fuzzNames) > 0 {
+			refused[i] = fmt.Sprintf("PoC file %s is not a fuzz seed, and fuzz seeds cannot be mixed with other files", quote(a.Name))
+			continue
+		}
+		g, err := parseGo(a)
+		if err != nil {
+			refused[i] = inconclusiveOrNeeds(err)
+			continue
+		}
+		parsed = append(parsed, g)
+	}
+	if err := refusal(refused); err != nil {
+		return PoC{}, err
+	}
+
 	files := make([]report.Artifact, len(arts))
 	for i, a := range arts {
 		files[i] = report.Artifact{Name: a.Name, Content: append([]byte(nil), a.Content...)}
 	}
-	if fuzzFiles > 0 {
-		if plainFiles > 0 {
-			return PoC{}, needs("PoC mixes fuzz seeds with other files")
-		}
-		return PoC{Shape: ShapeFuzz, Files: files, FuzzName: fuzzName}, nil
+	if len(fuzzNames) > 1 {
+		return PoC{}, needs("PoC has seeds for more than one fuzz target")
 	}
-	return classifyGo(files)
+	for name := range fuzzNames {
+		return PoC{Shape: ShapeFuzz, Files: files, FuzzName: name}, nil
+	}
+	return classifyGo(files, parsed)
+}
+
+// refusal joins the reasons files were refused, or returns nil if none
+// was. Reasons past maxRefusalBytes are counted, not listed.
+func refusal(refused []string) error {
+	var b strings.Builder
+	omitted := 0
+	for _, r := range refused {
+		switch {
+		case r == "":
+		case b.Len() == 0:
+			b.WriteString(r)
+		case omitted == 0 && b.Len()+len("; ")+len(r) <= maxRefusalBytes:
+			b.WriteString("; " + r)
+		default:
+			omitted++
+		}
+	}
+	if b.Len() == 0 {
+		return nil
+	}
+	if omitted > 0 {
+		fmt.Fprintf(&b, "; and %d more refused files", omitted)
+	}
+	return &NeedsInfo{Reason: b.String()}
 }
 
 // goFile is what we need to know about one parsed Go source file.
@@ -318,15 +372,9 @@ func isTestFunc(fd *ast.FuncDecl) bool {
 	return ok && sel.Sel.Name == "T"
 }
 
-func classifyGo(files []report.Artifact) (PoC, error) {
-	parsed := make([]goFile, 0, len(files))
-	for _, a := range files {
-		g, err := parseGo(a)
-		if err != nil {
-			return PoC{}, err
-		}
-		parsed = append(parsed, g)
-	}
+// classifyGo decides the shape of a PoC of Go files. parsed holds one
+// entry for each of files.
+func classifyGo(files []report.Artifact, parsed []goFile) (PoC, error) {
 	allTest, anyTest := true, false
 	for _, g := range parsed {
 		allTest = allTest && g.isTestFile
