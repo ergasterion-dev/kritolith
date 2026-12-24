@@ -10,13 +10,19 @@ import (
 // Unmarshal of these ~1 MB documents burns CPU/memory for a long time or
 // succeeds without limit. Fixed: each is rejected quickly with an error.
 func TestPoCResourceLimits(t *testing.T) {
-	cases := map[string][]byte{
-		"1000kb of maps with 100 aliases": []byte(`{a: &a [{a}` + strings.Repeat(`,{a}`, 1000*1024/4-100) + `], b: &b [*a` + strings.Repeat(`,*a`, 99) + `]}`),
-		"1000kb of deeply nested slices":  []byte(strings.Repeat(`[`, 1000*1024)),
-		"1000kb of deeply nested maps":    []byte("x: " + strings.Repeat(`{`, 1000*1024)),
-		"1000kb of deeply nested indents": []byte(strings.Repeat(`- `, 1000*1024)),
+	// Ordered, not a map: on affected code the first input must be one that
+	// reaches the timer before it exhausts memory.
+	cases := []struct {
+		name string
+		data []byte
+	}{
+		{"1000kb of deeply nested slices", []byte(strings.Repeat(`[`, 1000*1024))},
+		{"1000kb of deeply nested maps", []byte("x: " + strings.Repeat(`{`, 1000*1024))},
+		{"1000kb of deeply nested indents", []byte(strings.Repeat(`- `, 1000*1024))},
+		{"1000kb of maps with 100 aliases", []byte(`{a: &a [{a}` + strings.Repeat(`,{a}`, 1000*1024/4-100) + `], b: &b [*a` + strings.Repeat(`,*a`, 99) + `]}`)},
 	}
-	for name, data := range cases {
+	for _, c := range cases {
+		name, data := c.name, c.data
 		done := make(chan error, 1)
 		go func() {
 			var v interface{}
